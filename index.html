@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Automated Feature Analysis</title>
+    
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background-color: #f4f7f6; color: #333; margin: 0; padding: 20px; }
+        .container { max-width: 900px; margin: 20px auto; padding: 25px; background-color: #ffffff; border-radius: 8px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05); }
+        h1 { color: #1a1a1a; text-align: center; }
+        #analysis-form { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        .form-group { display: flex; flex-direction: column; }
+        .form-group.full-width { grid-column: 1 / -1; }
+        label { margin-bottom: 8px; font-weight: 600; }
+        input[type="text"], input[type="number"], input[type="file"] { padding: 12px; border: 1px solid #ddd; border-radius: 5px; font-size: 16px; }
+        #run-button { grid-column: 1 / -1; padding: 15px; font-size: 18px; font-weight: 600; color: #fff; background-color: #007bff; border: none; border-radius: 5px; cursor: pointer; transition: background-color 0.2s; }
+        #run-button:hover { background-color: #0056b3; }
+        #results { margin-top: 30px; }
+        #status { text-align: center; font-size: 1.2em; font-weight: 500; }
+        #plots-container { margin-top: 20px; display: grid; grid-template-columns: 1fr; gap: 20px; }
+        #plots-container img { max-width: 100%; height: auto; border: 1px solid #eee; border-radius: 5px; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05); }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>Automated Feature Analysis System</h1>
+        
+        <form id="analysis-form" enctype="multipart/form-data">
+            
+            <div class="form-group full-width">
+                <label for="csv_file">Upload CSV File:</label>
+                <input type="file" id="csv_file" accept=".csv" required>
+            </div>
+            
+            <div class="form-group">
+                <label for="target_col">Target Column:</label>
+                <input type="text" id="target_col" value="quality" required>
+            </div>
+            
+            <div class="form-group">
+                <label for="threshold">Threshold (>= is Positive):</label>
+                <input type="number" id="threshold" value="7" required>
+            </div>
+            
+            <div class="form-group">
+                <label for="positive_label">Positive Label:</label>
+                <input type="text" id="positive_label" value="Premium" required>
+            </div>
+            
+            <div class="form-group">
+                <label for="negative_label">Negative Label:</label>
+                <input type="text" id="negative_label" value="Standard" required>
+            </div>
+            
+            <button type="submit" id="run-button">Analyze Dataset</button>
+        </form>
+        
+        <div id="results">
+            <div id="status"></div>
+            <div id="plots-container"></div>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const form = document.getElementById('analysis-form');
+            const runButton = document.getElementById('run-button');
+            const statusEl = document.getElementById('status');
+            const plotsContainer = document.getElementById('plots-container');
+
+            form.addEventListener('submit', async (event) => {
+                event.preventDefault();
+                
+                statusEl.textContent = "Analyzing... This may take a moment.";
+                statusEl.style.color = "#333";
+                runButton.disabled = true;
+                runButton.textContent = "Loading...";
+                plotsContainer.innerHTML = ""; 
+
+                // --- 2. MODIFIED: Create FormData ---
+                const formData = new FormData();
+                
+                // Add the file from the input
+                const csvFileInput = document.getElementById('csv_file');
+                if (csvFileInput.files.length === 0) {
+                    statusEl.textContent = "Error: Please select a CSV file.";
+                    statusEl.style.color = "red";
+                    runButton.disabled = false;
+                    runButton.textContent = "Analyze Dataset";
+                    return;
+                }
+                formData.append('csv_file', csvFileInput.files[0]);
+                
+                // Add the rest of the form fields
+                formData.append('target_col', document.getElementById('target_col').value);
+                formData.append('threshold', parseFloat(document.getElementById('threshold').value));
+                formData.append('positive_label', document.getElementById('positive_label').value);
+                formData.append('negative_label', document.getElementById('negative_label').value);
+
+                // --- 3. MODIFIED: Call the FastAPI Endpoint with FormData ---
+                try {
+                    const response = await fetch("http://127.0.0.1:8000/analyze/", {
+                        method: "POST",
+                        // REMOVED: Do NOT set Content-Type header
+                        // The browser will set it automatically to "multipart/form-data"
+                        body: formData // Pass the FormData object directly
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(`API Error: ${response.status} ${response.statusText}`);
+                    }
+
+                    const data = await response.json();
+
+                    if (data.error) {
+                        throw new Error(data.error);
+                    }
+                    
+                    // --- 4. Success! (No changes here) ---
+                    statusEl.textContent = "Analysis Complete!";
+                    statusEl.style.color = "green";
+                    
+                    const createImage = (base64String, altText) => {
+                        const img = document.createElement('img');
+                        img.src = "data:image/png;base64," + base64String;
+                        img.alt = altText;
+                        plotsContainer.appendChild(img);
+                    };
+
+                    if (data.plots.feature_importance_plot) {
+                        createImage(data.plots.feature_importance_plot, "Feature Importance Plot");
+                    }
+                    
+                    const distPlots = data.plots.distribution_plots;
+                    if (distPlots) {
+                        for (const plotName in distPlots) {
+                            createImage(distPlots[plotName], `Distribution plot for ${plotName}`);
+                        }
+                    }
+
+                } catch (error) {
+                    // --- 5. Handle Any Errors (No changes here) ---
+                    console.error("Analysis failed:", error);
+                    statusEl.textContent = `Error: ${error.message}. Please check console.`;
+                    statusEl.style.color = "red";
+                } finally {
+                    // --- 6. Reset Button (No changes here) ---
+                    runButton.disabled = false;
+                    runButton.textContent = "Analyze Dataset";
+                }
+            });
+        });
+    </script>
+
+</body>
+</html>
